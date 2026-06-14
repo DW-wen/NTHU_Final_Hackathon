@@ -399,6 +399,9 @@ python cli/cli.py --white build/minichess-ubgi --black build/minichess-ubgi --de
 # CLI: pick algorithms per side
 python cli/cli.py --white build/minichess-ubgi --black build/minichess-ubgi \
     --white-algo minimax --black-algo random --games 100 --time 2000
+
+python -m cli.cli --white build/minichess-ubgi --black build/minichess-ubgi --white-algo minimax --black-algo random --games 10 --depth 6 --time 2000 --quiet
+
 ```
 
 ---
