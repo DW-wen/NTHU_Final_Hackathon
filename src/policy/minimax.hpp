@@ -7,7 +7,9 @@ struct MMParams {
     bool use_eval_mobility = true;
     bool report_partial = true;
     bool use_quiescence = true;   // run a capture-only search at the leaves
-    int  qdepth = 6;              // max plies the quiescence search may extend
+    int  qdepth = 10;             // max plies the quiescence search may extend
+    bool use_tt = true;           // use the transposition table (AB / PVS only)
+    bool use_lmr = true;          // late move reductions (PVS only)
 
     static MMParams from_map(const ParamMap& m){
         MMParams p;
@@ -15,7 +17,9 @@ struct MMParams {
         p.use_eval_mobility = param_bool(m, "UseEvalMobility", true);
         p.report_partial    = param_bool(m, "ReportPartial", true);
         p.use_quiescence    = param_bool(m, "UseQuiescence", true);
-        p.qdepth            = param_int (m, "QDepth", 6);
+        p.qdepth            = param_int (m, "QDepth", 10);
+        p.use_tt            = param_bool(m, "UseTT", true);
+        p.use_lmr           = param_bool(m, "UseLMR", true);
         return p;
     }
 };

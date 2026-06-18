@@ -145,6 +145,27 @@ def get_engine_move(
     time_limit: int,
     depth: int = 0,
 ) -> tuple[str | None, dict | None]:
+    """Retry once if the engine returns no move. Guards against a transient
+    process-spawn race on Windows (engine occasionally not captured) that
+    would otherwise forfeit the game. The engine itself is reliable."""
+    bestmove, info = _get_engine_move_once(
+        engine_path, algo, params, uci_moves, time_limit, depth
+    )
+    if bestmove is None:
+        bestmove, info = _get_engine_move_once(
+            engine_path, algo, params, uci_moves, time_limit, depth
+        )
+    return bestmove, info
+
+
+def _get_engine_move_once(
+    engine_path: str,
+    algo: str,
+    params: list[str] | None,
+    uci_moves: list[str],
+    time_limit: int,
+    depth: int = 0,
+) -> tuple[str | None, dict | None]:
     """Spawn engine, send UBGI/UCI commands, kill after timeout, parse output.
 
     Returns (bestmove_uci_str, last_info_dict) or (None, None).
@@ -154,6 +175,9 @@ def get_engine_move(
         "stdin": subprocess.PIPE,
         "stdout": subprocess.PIPE,
         "stderr": subprocess.DEVNULL,
+        # bufsize=0 (unbuffered): avoids a Windows BufferedWriter.flush() bug
+        # that raises OSError [Errno 22] when writing to the engine's stdin.
+        "bufsize": 0,
     }
     if sys.platform == "win32":
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
@@ -163,13 +187,27 @@ def get_engine_move(
     except OSError:
         return None, None
 
+    # stdin stays unbuffered (avoids the Windows flush bug); wrap stdout in a
+    # buffered reader so readline() is fast. Byte-at-a-time reads on bufsize=0
+    # cannot drain a chatty engine quickly enough and can stall it past the
+    # time limit (-> no bestmove captured).
+    import io
+    proc.stdout = io.BufferedReader(proc.stdout)
+
     def send(cmd):
-        proc.stdin.write((cmd + "\n").encode())
-        proc.stdin.flush()
+        try:
+            proc.stdin.write((cmd + "\n").encode())
+            proc.stdin.flush()
+        except OSError:
+            # Engine pipe closed (process exited) or a Windows flush quirk;
+            # nothing more we can send to this process.
+            pass
 
     # Setup phase -- blocking communicate for handshake
     setup_cmds = ["ubgi"]
     setup_cmds.append(f"setoption name Algorithm value {algo}")
+    # Quieten per-root-move info spam; the runner only needs the final move.
+    setup_cmds.append("setoption name ReportPartial value false")
     for p in params or []:
         if "=" in p:
             k, v = p.split("=", 1)
@@ -214,10 +252,29 @@ def get_engine_move(
         return bestmove, last_info
     else:
         send(f"go movetime {time_limit}")
-        # Wait exactly the time limit, then kill and read
-        time.sleep(time_limit / 1000.0)
+        # The engine stops itself at `movetime` and then prints `bestmove`.
+        # Read until that line arrives instead of killing at the exact deadline
+        # (the old code raced the kill against the bestmove and dropped moves,
+        # causing spurious forfeits under time control). A watchdog force-kills
+        # only if the engine overruns its budget by a safe margin.
+        import threading
+        watchdog = threading.Timer(time_limit / 1000.0 + 2.0, proc.kill)
+        watchdog.daemon = True
+        watchdog.start()
+        while True:
+            raw = proc.stdout.readline()
+            if not raw:
+                break
+            line = raw.decode("utf-8", errors="replace").strip()
+            if line.startswith("info ") and "depth" in line:
+                last_info = _parse_info(line)
+            elif line.startswith("bestmove"):
+                parts = line.split()
+                bestmove = parts[1] if len(parts) >= 2 else None
+                break
+        watchdog.cancel()
         proc.kill()
-        stdout = proc.stdout.read()
+        stdout = b""
 
     # Parse killed output -- iterate from last to first for robustness
     # (last line may be truncated by kill)

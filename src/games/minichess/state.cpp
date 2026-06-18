@@ -118,7 +118,7 @@ int State::evaluate(
     if(use_mobility){
         // [ Hackathon TODO 1-5 ]
         // you can calculate mobility by legal actions size
-        // bonus += 2 * (self_mobility - oppn_mobility);
+        // bonus += 3 * (self_mobility - oppn_mobility);
         int self_mobility = (int)legal_actions.size();
         State* ns = static_cast<State*>(create_null_state());
         int oppn_mobility = (int)ns->legal_actions.size();
