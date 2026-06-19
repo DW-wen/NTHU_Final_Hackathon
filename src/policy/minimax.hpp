@@ -10,6 +10,7 @@ struct MMParams {
     int  qdepth = 10;             // max plies the quiescence search may extend
     bool use_tt = true;           // use the transposition table (AB / PVS only)
     bool use_lmr = true;          // late move reductions (PVS only)
+    bool use_nmp = false;         // null-move pruning (PVS only) -- off: hurts in this tactical game
 
     static MMParams from_map(const ParamMap& m){
         MMParams p;
@@ -20,6 +21,7 @@ struct MMParams {
         p.qdepth            = param_int (m, "QDepth", 10);
         p.use_tt            = param_bool(m, "UseTT", true);
         p.use_lmr           = param_bool(m, "UseLMR", true);
+        p.use_nmp           = param_bool(m, "UseNMP", false);
         return p;
     }
 };

@@ -385,3 +385,50 @@ That clears the boss on both colors (the rule is 1 win + 1 draw). Trade-off:
 slightly more time in quiescence means marginally less main-search depth in
 generic positions, but the tactical safety is decisive here and Weak/Strong are
 beaten comfortably either way. `QDepth` remains a tunable option (0-16).
+
+---
+
+## 10. Null-move pruning (Path A: out-search the boss)
+
+### Idea
+If we let the opponent move twice in a row (we "pass") and our position is
+*still* good enough to exceed beta, the real position is so strong that this
+whole line can be pruned. A "pass" is just `create_null_state()` (side to move
+flipped). The pruned subtree buys depth elsewhere.
+
+### Implementation (in `pvs`, behind `UseNMP`, default on)
+At a node with `depth >= 3`, not in a mate search:
+- create the null (pass) state;
+- skip if we are "in check" (the null state reports `game_state == WIN`, i.e.
+  the opponent could capture our king) or if we have **no heavy piece**
+  (rook/knight/bishop/queen) — the zugzwang guard;
+- otherwise search the null state at reduced depth `depth-1-R` (R = 2, or 3 when
+  depth >= 6) with a null window around beta;
+- if that still returns `>= beta`, prune (store a LOWER bound in the TT).
+
+### Effect
+Depth at 2 s (startpos) went from **12 (NMP off) to 13 (NMP on)** — one extra
+ply, on top of everything else. Standalone reliability 8/8 (no timeouts).
+
+### Caveat
+Null-move is a *heuristic* (not exact), so it can rarely mis-prune. Validate it
+on YOUR machine against the boss with `run_commands.ps1` (10 games/color) and
+compare against `--param UseNMP=false`. Keep whichever scores better; it is a
+single option to flip.
+
+### Final option list (minimax / alphabeta / pvs)
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `UseTT` | true | transposition table |
+| `UseLMR` | true | late move reductions (PVS) |
+| `UseNMP` | true | null-move pruning (PVS) |
+| `UseQuiescence` | true | quiescence at leaves |
+| `QDepth` | 10 | quiescence ply cap (raised from 6 to fix the boss horizon) |
+
+### Update: null-move pruning DISABLED by default
+Tested against the boss (10-game tally), `UseNMP=true` lost the White game
+repeatedly (3/3) — null-move mis-prunes forcing king attacks in this sharp
+king-capture game, undoing the QDepth=10 horizon fix. The extra ply did not pay
+for the blunders. So **`UseNMP` now defaults to `false`** (the code stays as a
+toggle for the demo / experimentation). Strongest stable config is:
+**TT + killer/history + LMR + QDepth=10, NMP off.**
