@@ -495,7 +495,7 @@ static void cmd_go(std::istringstream& iss){
     }
 
     if(max_depth == 0 && movetime_ms == 0 && !infinite){
-        max_depth = 6;
+        max_depth = 8;
     }
 
     SearchContext ctx;
