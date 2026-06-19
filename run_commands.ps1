@@ -1,63 +1,48 @@
-# MiniChess QDepth sweep (PowerShell)
-# Finds the QDepth that beats/draws the chosen opponent on BOTH colors.
-# Games are ~deterministic under time control, so few games per setting is fine.
+# MiniChess final tester — runs your LOCKED engine (default config) vs a chosen
+# opponent, N games per color, and prints a win/draw/loss tally.
 
 make minichess
 
-# ===== opponent selector =====
-# Choose one: "weak", "strong", or "boss"
+# ===== opponent selector: "weak", "strong", or "boss" =====
 $OPPONENT = "boss"
-
 $OppMap = @{
     "weak"   = "build/minimax-weak-ubgi.exe"
     "strong" = "build/minimax-strong-ubgi.exe"
     "boss"   = "build/boss-ubgi.exe"
 }
-# =============================
+# ==========================================================
 
 $me   = "build/minichess-ubgi.exe"
 $time = 2000
-$N    = 1                       # games per (QDepth, color); raise if you want a bigger sample
-$QDepths = 10        # <-- QDepth values to try
+$N    = 50                      # games per color
 
-if (-not $OppMap.ContainsKey($OPPONENT)) {
-    Write-Host "Unknown opponent '$OPPONENT'. Pick one of: $($OppMap.Keys -join ', ')" -ForegroundColor Red; exit
-}
+if (-not $OppMap.ContainsKey($OPPONENT)) { Write-Host "bad opponent: $OPPONENT" -ForegroundColor Red; exit }
 $opp = $OppMap[$OPPONENT]
 if (-not (Test-Path $opp)) { Write-Host "opponent not found: $opp" -ForegroundColor Red; exit }
 
-function ResultOf($line) {
-    if     ($line -like "1/2*") { return "draw" }
-    elseif ($line -like "1-0*") { return "white" }
-    elseif ($line -like "0-1*") { return "black" }
-    else                        { return "?" }
+function ResultOf($line){ if($line -like "1/2*"){"draw"}elseif($line -like "1-0*"){"white"}elseif($line -like "0-1*"){"black"}else{"?"} }
+
+Write-Host "==================== $OPPONENT  (N=$N per color) ====================" -ForegroundColor Cyan
+
+# my engine = WHITE
+$w=0; $d=0; $l=0
+for ($i=1; $i -le $N; $i++) {
+    $raw = (python -m cli.cli --white $me --black $opp --white-algo pvs --games 1 --time $time --quiet 2>&1 |
+            Select-String "Result:") -replace '.*Result:\s*',''
+    switch (ResultOf $raw) { "white" {$w++} "black" {$l++} "draw" {$d++} }
+    Write-Host ("  WHITE game {0,2}: {1}" -f $i, $raw)
 }
+Write-Host ("  WHITE -> win=$w draw=$d loss=$l   (non-loss $($w+$d)/$N)") -ForegroundColor Yellow
 
-Write-Host "==================== $OPPONENT QDepth sweep ====================" -ForegroundColor Cyan
-Write-Host ("{0,-8} {1,-20} {2}" -f "QDepth", "White (me)", "Black (me)") -ForegroundColor Gray
-
-foreach ($q in $QDepths) {
-    # my engine = WHITE
-    $w=0; $d=0; $l=0
-    for ($i=1; $i -le $N; $i++) {
-        $raw = (python -m cli.cli --white $me --black $opp --white-algo pvs --white-param QDepth=$q --games 1 --time $time --quiet 2>&1 |
-                Select-String "Result:") -replace '.*Result:\s*',''
-        switch (ResultOf $raw) { "white" {$w++} "black" {$l++} "draw" {$d++} }
-    }
-    # my engine = BLACK
-    $w2=0; $d2=0; $l2=0
-    for ($i=1; $i -le $N; $i++) {
-        $raw = (python -m cli.cli --white $opp --black $me --black-algo pvs --black-param QDepth=$q --games 1 --time $time --quiet 2>&1 |
-                Select-String "Result:") -replace '.*Result:\s*',''
-        switch (ResultOf $raw) { "black" {$w2++} "white" {$l2++} "draw" {$d2++} }
-    }
-
-    $whiteStr = "${w}W ${d}D ${l}L"
-    $blackStr = "${w2}W ${d2}D ${l2}L"
-    # green if this QDepth never loses on either color (a passing candidate)
-    $color = if (($l -eq 0) -and ($l2 -eq 0)) { "Green" } else { "White" }
-    Write-Host ("{0,-8} {1,-20} {2}" -f $q, $whiteStr, $blackStr) -ForegroundColor $color
+# my engine = BLACK
+$w2=0; $d2=0; $l2=0
+for ($i=1; $i -le $N; $i++) {
+    $raw = (python -m cli.cli --white $opp --black $me --black-algo pvs --games 1 --time $time --quiet 2>&1 |
+            Select-String "Result:") -replace '.*Result:\s*',''
+    switch (ResultOf $raw) { "black" {$w2++} "white" {$l2++} "draw" {$d2++} }
+    Write-Host ("  BLACK game {0,2}: {1}" -f $i, $raw)
 }
+Write-Host ("  BLACK -> win=$w2 draw=$d2 loss=$l2   (non-loss $($w2+$d2)/$N)") -ForegroundColor Yellow
 
-Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "Pick a green row (no losses either color, ideally with a win). Tell me the QDepth and I'll set it as default." -ForegroundColor Yellow
+Write-Host "====================================================================" -ForegroundColor Cyan
+Write-Host ("SUMMARY vs $OPPONENT  ->  White: ${w}W ${d}D ${l}L   |   Black: ${w2}W ${d2}D ${l2}L") -ForegroundColor Green

@@ -432,3 +432,35 @@ king-capture game, undoing the QDepth=10 horizon fix. The extra ply did not pay
 for the blunders. So **`UseNMP` now defaults to `false`** (the code stays as a
 toggle for the demo / experimentation). Strongest stable config is:
 **TT + killer/history + LMR + QDepth=10, NMP off.**
+
+---
+
+## 11. Speed optimization: cheap king-attack check (legal, single-thread)
+
+### Why
+A 2x-time experiment showed the engine is *speed-bound* against the boss: with
+~2x the time it flips from losing to winning. AVX/threads are forbidden, but
+single-threaded speed is fair game -- and faster search = deeper = stronger.
+
+### What
+Profiling showed the cost is **move generation**, not allocation. Quiescence ran
+a *full* opponent move-gen at every node just to detect "in check" (king-capture
+model). Replaced it with `king_attacked()`: scan outward from our king for an
+enemy attacker (pawn/knight/king/slider rays) -- no full move-gen.
+
+### Verified
+Node count at depth 9 stays **exactly 150,713** (identical to before), proving
+`king_attacked()` matches the old check on every reached position. Speed: ~1.30M
+-> ~1.33M nps (the in-check probe was one of several move-gens per node).
+
+### Effect on results vs the boss (10 games/color)
+Before: White 0W 3D 7L. After: **White 4W 2D 4L** (White now wins games), Black
+7W 0D 3L. Estimated boss-pass probability roughly doubled (~21% -> ~42%).
+
+### Rejected: UseEvalMobility=false
+Dropping the mobility term is ~1.6x faster but Black then loses 10/10 -- mobility
+is a valuable eval term. Kept ON. (Config "A": mobility ON + king_attacked is the
+locked default.)
+
+Note: `cli/cli.py` also gained `--white-time` / `--black-time` (test harness only,
+for the speed experiment) -- not part of the engine/submission.
