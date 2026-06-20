@@ -253,6 +253,61 @@ static inline void tt_save(uint64_t key, int depth, int ply, int best, int alpha
 }
 
 
+/* Is the side-to-move's king attacked? (Cheap replacement for generating all
+ * opponent moves just to detect "check" in the king-capture model.) We scan
+ * outward from our king for an enemy piece that attacks the square. This must
+ * match the move generator's WIN detection exactly. */
+static bool king_attacked(const State* s){
+    int me = s->player, opp = 1 - me;
+    int kr = -1, kc = -1;
+    for(int r = 0; r < BOARD_H && kr < 0; r++)
+        for(int c = 0; c < BOARD_W; c++)
+            if(s->piece_at(me, r, c) == 6){ kr = r; kc = c; break; }
+    if(kr < 0) return false;   // no king on board
+
+    auto opp_at = [&](int r, int c) -> int {
+        if(r < 0 || r >= BOARD_H || c < 0 || c >= BOARD_W) return -1;
+        return s->piece_at(opp, r, c);
+    };
+
+    /* Pawn: opp pawns capture toward their promotion direction. */
+    if(opp == 0){ if(opp_at(kr+1, kc-1) == 1 || opp_at(kr+1, kc+1) == 1) return true; }
+    else        { if(opp_at(kr-1, kc-1) == 1 || opp_at(kr-1, kc+1) == 1) return true; }
+
+    /* Knight */
+    static const int kn[8][2] = {{1,2},{1,-2},{-1,2},{-1,-2},{2,1},{2,-1},{-2,1},{-2,-1}};
+    for(auto& d : kn) if(opp_at(kr+d[0], kc+d[1]) == 3) return true;
+
+    /* Enemy king adjacency */
+    for(int dr = -1; dr <= 1; dr++)
+        for(int dc = -1; dc <= 1; dc++)
+            if((dr || dc) && opp_at(kr+dr, kc+dc) == 6) return true;
+
+    /* Sliders: rook/queen orthogonally, bishop/queen diagonally. */
+    static const int orth[4][2] = {{0,1},{0,-1},{1,0},{-1,0}};
+    for(auto& d : orth){
+        int r = kr+d[0], c = kc+d[1];
+        while(r >= 0 && r < BOARD_H && c >= 0 && c < BOARD_W){
+            int op = s->piece_at(opp, r, c), mp = s->piece_at(me, r, c);
+            if(op){ if(op == 2 || op == 5) return true; break; }
+            if(mp) break;
+            r += d[0]; c += d[1];
+        }
+    }
+    static const int diag[4][2] = {{1,1},{1,-1},{-1,1},{-1,-1}};
+    for(auto& d : diag){
+        int r = kr+d[0], c = kc+d[1];
+        while(r >= 0 && r < BOARD_H && c >= 0 && c < BOARD_W){
+            int op = s->piece_at(opp, r, c), mp = s->piece_at(me, r, c);
+            if(op){ if(op == 4 || op == 5) return true; break; }
+            if(mp) break;
+            r += d[0]; c += d[1];
+        }
+    }
+    return false;
+}
+
+
 /*==============================================================================
  * 5. Quiescence search (captures / promotions, plus check evasions)
  *
@@ -274,12 +329,8 @@ int MiniMax::quiescence(State *state, int alpha, int beta, GameHistory& history,
     if(qremaining <= 0)                                    // depth cap: static eval
         return state->evaluate(p.use_kp_eval, p.use_eval_mobility, &history);
 
-    /* "In check" = opponent could capture our king if it were their move. */
-    bool in_check = false;
-    if(State* probe = static_cast<State*>(state->create_null_state())){
-        in_check = (probe->game_state == WIN);
-        delete probe;
-    }
+    /* "In check" = an opponent piece attacks our king square (cheap test). */
+    bool in_check = king_attacked(state);
 
     int best;
     if(in_check){
@@ -510,6 +561,10 @@ static SearchResult root_search(State *state, int depth, GameHistory& history,
                                 SearchContext& ctx, bool use_pvs){
     ctx.reset();
     MMParams p = MMParams::from_map(ctx.params);
+    /* Per-color quiescence tuning (tuned vs the boss): White = 12, Black = 10.
+     * White has the tempo and benefits from deeper tactical quiescence; Black
+     * defends best at 10. (Comment out these two lines to use the QDepth option.) */
+    p.qdepth = (state->player == 0) ? 12 : 10;       // 0 = White, 1 = Black
     SearchResult result;
     result.depth = depth;
     if(!state->legal_actions.size()) state->get_legal_actions();

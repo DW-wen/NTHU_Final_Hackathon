@@ -1,63 +1,42 @@
-# MiniChess QDepth sweep (PowerShell)
-# Finds the QDepth that beats/draws the chosen opponent on BOTH colors.
-# Games are ~deterministic under time control, so few games per setting is fine.
+# MiniChess tester — runs your DEFAULT engine (per-color QDepth is baked in)
+# against every level: Weak -> Strong -> Boss, N games per color, with tallies.
 
-make minichess
-
-# ===== opponent selector =====
-# Choose one: "weak", "strong", or "boss"
-$OPPONENT = "boss"
-
-$OppMap = @{
-    "weak"   = "build/minimax-weak-ubgi.exe"
-    "strong" = "build/minimax-strong-ubgi.exe"
-    "boss"   = "build/boss-ubgi.exe"
-}
-# =============================
+# make minichess
 
 $me   = "build/minichess-ubgi.exe"
 $time = 2000
-$N    = 1                       # games per (QDepth, color); raise if you want a bigger sample
-$QDepths = 10        # <-- QDepth values to try
+$N    = 1                       # games per color, per opponent
 
-if (-not $OppMap.ContainsKey($OPPONENT)) {
-    Write-Host "Unknown opponent '$OPPONENT'. Pick one of: $($OppMap.Keys -join ', ')" -ForegroundColor Red; exit
-}
-$opp = $OppMap[$OPPONENT]
-if (-not (Test-Path $opp)) { Write-Host "opponent not found: $opp" -ForegroundColor Red; exit }
-
-function ResultOf($line) {
-    if     ($line -like "1/2*") { return "draw" }
-    elseif ($line -like "1-0*") { return "white" }
-    elseif ($line -like "0-1*") { return "black" }
-    else                        { return "?" }
+# levels, easiest -> hardest
+$Levels = [ordered]@{
+    # "Weak MiniMax"   = "build/minimax-weak-ubgi.exe"
+    # "Strong MiniMax" = "build/minimax-strong-ubgi.exe"
+    "Boss"           = "build/boss-ubgi.exe"
 }
 
-Write-Host "==================== $OPPONENT QDepth sweep ====================" -ForegroundColor Cyan
-Write-Host ("{0,-8} {1,-20} {2}" -f "QDepth", "White (me)", "Black (me)") -ForegroundColor Gray
+function ResultOf($line){ if($line -like "1/2*"){"draw"}elseif($line -like "1-0*"){"white"}elseif($line -like "0-1*"){"black"}else{"?"} }
 
-foreach ($q in $QDepths) {
+foreach ($name in $Levels.Keys) {
+    $opp = $Levels[$name]
+    Write-Host "==================== $name (N=$N) ====================" -ForegroundColor Cyan
+    if (-not (Test-Path $opp)) { Write-Host "  [skip] not found: $opp" -ForegroundColor Yellow; continue }
+
     # my engine = WHITE
     $w=0; $d=0; $l=0
     for ($i=1; $i -le $N; $i++) {
-        $raw = (python -m cli.cli --white $me --black $opp --white-algo pvs --white-param QDepth=$q --games 1 --time $time --quiet 2>&1 |
+        $raw = (python -m cli.cli --white $me --black $opp --white-algo pvs --games 1 --time $time --quiet 2>&1 |
                 Select-String "Result:") -replace '.*Result:\s*',''
         switch (ResultOf $raw) { "white" {$w++} "black" {$l++} "draw" {$d++} }
     }
+    Write-Host ("  WHITE -> win=$w draw=$d loss=$l   (non-loss $($w+$d)/$N)") -ForegroundColor Yellow
+
     # my engine = BLACK
     $w2=0; $d2=0; $l2=0
     for ($i=1; $i -le $N; $i++) {
-        $raw = (python -m cli.cli --white $opp --black $me --black-algo pvs --black-param QDepth=$q --games 1 --time $time --quiet 2>&1 |
+        $raw = (python -m cli.cli --white $opp --black $me --black-algo pvs --games 1 --time $time --quiet 2>&1 |
                 Select-String "Result:") -replace '.*Result:\s*',''
         switch (ResultOf $raw) { "black" {$w2++} "white" {$l2++} "draw" {$d2++} }
     }
-
-    $whiteStr = "${w}W ${d}D ${l}L"
-    $blackStr = "${w2}W ${d2}D ${l2}L"
-    # green if this QDepth never loses on either color (a passing candidate)
-    $color = if (($l -eq 0) -and ($l2 -eq 0)) { "Green" } else { "White" }
-    Write-Host ("{0,-8} {1,-20} {2}" -f $q, $whiteStr, $blackStr) -ForegroundColor $color
+    Write-Host ("  BLACK -> win=$w2 draw=$d2 loss=$l2   (non-loss $($w2+$d2)/$N)") -ForegroundColor Yellow
+    Write-Host ("  SUMMARY $name  ->  White: ${w}W ${d}D ${l}L | Black: ${w2}W ${d2}D ${l2}L") -ForegroundColor Green
 }
-
-Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "Pick a green row (no losses either color, ideally with a win). Tell me the QDepth and I'll set it as default." -ForegroundColor Yellow

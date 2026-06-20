@@ -496,6 +496,8 @@ def run_game(
     params: list[str] | None = None,
     white_params: list[str] | None = None,
     black_params: list[str] | None = None,
+    white_time: int = 0,
+    black_time: int = 0,
 ) -> str:
     """Run a single game between two players.
 
@@ -549,8 +551,9 @@ def run_game(
             extra = white_params if is_white else black_params
             if extra:
                 side_params.extend(extra)
+            tl = (white_time if is_white else black_time) or time_limit
             bestmove_uci, info = get_engine_move(
-                engine_path, algo_name, side_params, uci_moves, time_limit, depth=depth
+                engine_path, algo_name, side_params, uci_moves, tl, depth=depth
             )
 
             if bestmove_uci is None:
@@ -611,6 +614,8 @@ def run_tournament(
     params: list[str] | None = None,
     engine1_params: list[str] | None = None,
     engine2_params: list[str] | None = None,
+    white_time: int = 0,
+    black_time: int = 0,
 ) -> None:
     """Run a tournament of N games, alternating colors."""
     engine1_wins = 0
@@ -663,6 +668,8 @@ def run_tournament(
                 params=params,
                 white_params=w_params,
                 black_params=b_params,
+                white_time=white_time,
+                black_time=black_time,
             )
 
             match result:
@@ -738,6 +745,14 @@ def main() -> None:
     )
     parser.add_argument(
         "--time", type=int, default=2000, help="Time per move in ms (default: 2000)."
+    )
+    parser.add_argument(
+        "--white-time", type=int, default=0,
+        help="Override time/move (ms) for WHITE only (0 = use --time). Simulates a faster engine.",
+    )
+    parser.add_argument(
+        "--black-time", type=int, default=0,
+        help="Override time/move (ms) for BLACK only (0 = use --time).",
     )
     parser.add_argument(
         "--games", type=int, default=1, help="Number of games (default: 1)."
@@ -824,6 +839,8 @@ def main() -> None:
             params=args.param,
             engine1_params=wp,
             engine2_params=bp,
+            white_time=args.white_time,
+            black_time=args.black_time,
         )
         return
 
@@ -839,6 +856,8 @@ def main() -> None:
             params=args.param,
             white_params=wp,
             black_params=bp,
+            white_time=args.white_time,
+            black_time=args.black_time,
         )
 
         result_map = {"white": "1-0", "black": "0-1", "draw": "1/2-1/2"}
