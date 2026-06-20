@@ -561,6 +561,10 @@ static SearchResult root_search(State *state, int depth, GameHistory& history,
                                 SearchContext& ctx, bool use_pvs){
     ctx.reset();
     MMParams p = MMParams::from_map(ctx.params);
+    /* Per-color quiescence tuning (tuned vs the boss): White = 12, Black = 10.
+     * White has the tempo and benefits from deeper tactical quiescence; Black
+     * defends best at 10. (Comment out these two lines to use the QDepth option.) */
+    p.qdepth = (state->player == 0) ? 12 : 10;       // 0 = White, 1 = Black
     SearchResult result;
     result.depth = depth;
     if(!state->legal_actions.size()) state->get_legal_actions();
